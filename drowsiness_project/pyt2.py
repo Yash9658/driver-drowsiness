@@ -99,6 +99,7 @@ def parse_args():
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 0.001).")
     parser.add_argument("--output-dir", default=script_dir,
                         help="Directory to save .pth and .onnx models (default: same as script).")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility (default: 42).")
     return parser.parse_args()
 
 
@@ -132,7 +133,12 @@ def build_dataloaders(data_dir, img_size, channels, batch_size):
     }
 
     dataloaders = {
-        split: DataLoader(image_datasets[split], batch_size=batch_size, shuffle=True, num_workers=0)
+        split: DataLoader(
+            image_datasets[split],
+            batch_size=batch_size,
+            shuffle=(split == "train"),
+            num_workers=0,
+        )
         for split in ["train", "val"]
     }
 
@@ -141,7 +147,7 @@ def build_dataloaders(data_dir, img_size, channels, batch_size):
 
 def train(model, dataloaders, dataset_sizes, device, criterion, optimizer, num_epochs, save_dir):
     """Standard train/val loop with best-checkpoint saving and metric logging."""
-    best_weights = model.state_dict()
+    best_weights = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     best_acc = 0.0
     pth_path = os.path.join(save_dir, "drowsiness_model.pth")
 
@@ -199,7 +205,8 @@ def train(model, dataloaders, dataset_sizes, device, criterion, optimizer, num_e
 
             if phase == "val" and epoch_acc > best_acc:
                 best_acc = epoch_acc
-                best_weights = model.state_dict()
+                # Clone tensors so later epochs do not mutate the saved best state in place.
+                best_weights = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
                 torch.save(best_weights, pth_path)
                 print(f"  ✓ New best model saved → {pth_path}")
 
@@ -286,7 +293,7 @@ def plot_training_curves(history, save_dir):
 
 def export_onnx(model, best_weights, device, channels, img_size, save_dir):
     """Reload best weights and export to ONNX."""
-    model.load_state_dict(best_weights)
+    model.load_state_dict({k: v.to(device) for k, v in best_weights.items()})
     model.eval()
 
     onnx_path = os.path.join(save_dir, "drowsiness_model.onnx")
@@ -349,6 +356,9 @@ def print_model_summary(model, img_size, channels, device):
 
 def main():
     args = parse_args()
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
 
     print(f"PyTorch version : {torch.__version__}")
     print(f"CUDA available  : {torch.cuda.is_available()}")

@@ -43,7 +43,7 @@ drowsiness_model.pth  ──export──►  drowsiness_model.onnx
 | `drowsiness_project/evaluate.py` | Offline eval: confusion matrix, precision/recall/F1, misclassified samples |
 | `drowsiness_project/grad_cam.py` | Grad-CAM visualization — what the model looks at |
 | `drowsiness_project/benchmark.py` | Latency & throughput profiling (detection, preprocessing, classification) |
-| `drowsiness_project/drowsiness_model.onnx` | Pre-trained model, ONNX opset 11 (~3.4 MB) |
+| `drowsiness_project/drowsiness_model.onnx` | Generated ONNX model (opset 11, ~3.4 MB) produced by `pyt2.py` (gitignored) |
 | `requirements.txt` | Python dependencies |
 | `LICENSE` | MIT License |
 
@@ -63,7 +63,9 @@ For **inference only** (no training):
 pip install opencv-python numpy
 ```
 
-### 2. Run real-time detection (pre-trained model included)
+### 2. Train & export the ONNX model first, then run real-time detection
+
+`*.onnx` and `*.pth` artifacts are gitignored — generate `drowsiness_model.onnx` via the training pipeline below (or place your own trained checkpoint in `drowsiness_project/`), then run:
 
 ```bash
 cd drowsiness_project
@@ -111,8 +113,11 @@ Produces:
 ### Step 4: Evaluate
 
 ```bash
-python drowsiness_project/evaluate.py --save-plot --save-misclassified 20
+python drowsiness_project/evaluate.py --save-plot --save-misclassified 20 --save-json eval_metrics.json
+python drowsiness_project/benchmark.py --runs 500 --save-json benchmark.json
 ```
+
+> **Free GPU Runner:** Upload `notebooks/train_and_eval_colab.ipynb` to Google Colab to train, export `drowsiness_model.onnx`, generate Grad-CAM plots, and save `eval_metrics.json` + `benchmark.json` with zero local setup.
 
 Produces:
 - Classification report (precision, recall, F1)
@@ -200,6 +205,19 @@ The `ocv.py` window displays:
 - Drop `haarcascade_frontalface_default.xml` next to `ocv.py` if `cv2.data.haarcascades` is unavailable.
 - Use `--camera` flag for non-default camera indices or GStreamer pipelines.
 - Run `python benchmark.py` to verify real-time feasibility on your hardware.
+
+---
+
+## Testing & CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on Python 3.12 without requiring a webcam or dataset:
+- Byte-compiles every script under `drowsiness_project/` and `tests/`.
+- Runs Pytest checks verifying `DrowsinessNet` output shape `(B, 2)`, configurable image sizes, `FPSTracker`, and alarm WAV generation.
+
+```bash
+pip install -r requirements-dev.txt
+pytest -v
+```
 
 ---
 
