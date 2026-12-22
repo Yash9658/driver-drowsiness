@@ -37,42 +37,7 @@ import cv2
 # Model (must match pyt2.py exactly)
 # ──────────────────────────────────────────────
 
-import torch.nn as nn
-
-
-class DrowsinessNet(nn.Module):
-    def __init__(self, input_channels=1, num_classes=2, img_size=80):
-        super().__init__()
-
-        self.conv_layers = nn.Sequential(
-            nn.Conv2d(input_channels, 16, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(),
-            nn.BatchNorm2d(16),
-            nn.MaxPool2d(kernel_size=2, stride=2),
-            nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(),
-            nn.BatchNorm2d(32),
-            nn.MaxPool2d(kernel_size=2, stride=2),
-            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(),
-            nn.BatchNorm2d(64),
-            nn.MaxPool2d(kernel_size=2, stride=2),
-        )
-
-        self.flattened_size = 64 * (img_size // 8) * (img_size // 8)
-
-        self.fc_layers = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(self.flattened_size, 128),
-            nn.ReLU(),
-            nn.Dropout(0.5),
-            nn.Linear(128, num_classes),
-        )
-
-    def forward(self, x):
-        x = self.conv_layers(x)
-        x = self.fc_layers(x)
-        return x
+from pyt2 import DrowsinessNet
 
 
 # ──────────────────────────────────────────────
@@ -270,8 +235,11 @@ def visualize_grid(model_path, data_dir, output_path, grid_size):
             continue
 
         files = sorted(f for f in os.listdir(class_dir) if f.lower().endswith((".png", ".jpg", ".jpeg")))
+        if not files:
+            print(f"WARNING: No images in {class_dir}, skipping.")
+            continue
         # Pick evenly spaced samples
-        indices = np.linspace(0, len(files) - 1, n_per_class, dtype=int)
+        indices = np.linspace(0, len(files) - 1, min(n_per_class, len(files)), dtype=int)
         for idx in indices:
             samples.append((os.path.join(class_dir, files[idx]), class_idx))
 
@@ -292,12 +260,8 @@ def visualize_grid(model_path, data_dir, output_path, grid_size):
 
         img, tensor = preprocess_image(fpath)
 
-        # Need to re-create GradCAM for each image since hooks accumulate
-        model_fresh = DrowsinessNet()
-        model_fresh.load_state_dict(torch.load(model_path, map_location="cpu", weights_only=True))
-        gc = GradCAM(model_fresh)
-
-        heatmap, pred_class, confidence = gc.generate(tensor)
+        # Reuse the single GradCAM instance (activations/gradients overwrite each forward/backward pass).
+        heatmap, pred_class, confidence = grad_cam.generate(tensor)
         overlay = apply_heatmap(img, heatmap, alpha=0.5)
         overlay_resized = cv2.resize(overlay, (cell_size, cell_size))
 
@@ -306,12 +270,12 @@ def visualize_grid(model_path, data_dir, output_path, grid_size):
 
         grid_img[y + header_h:y + header_h + cell_size, x:x + cell_size] = overlay_resized
 
-        # Header label
+        # ASCII status tag (OpenCV Hershey fonts cannot render Unicode checkmarks).
         true_str = labels_list[true_class][:3]
         pred_str = labels_list[pred_class][:3]
-        correct = "✓" if true_class == pred_class else "✗"
+        status = "OK" if true_class == pred_class else "ERR"
         color = (0, 255, 0) if true_class == pred_class else (0, 0, 255)
-        header_text = f"{correct} T:{true_str} P:{pred_str} {confidence:.0%}"
+        header_text = f"{status} T:{true_str} P:{pred_str} {confidence:.0%}"
         cv2.putText(grid_img, header_text, (x + 2, y + 15),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1)
 

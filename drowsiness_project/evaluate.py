@@ -17,6 +17,7 @@ import os
 import sys
 import time
 import argparse
+import json
 import cv2
 import numpy as np
 
@@ -41,6 +42,8 @@ def parse_args():
                         help="Save a confusion matrix heatmap as confusion_matrix.png.")
     parser.add_argument("--save-misclassified", type=int, default=0, metavar="N",
                         help="Save a grid of N misclassified images to misclassified.png.")
+    parser.add_argument("--save-json", type=str, default=None, metavar="PATH",
+                        help="Save structured evaluation metrics (accuracy, F1, ROC-AUC, speed) as JSON.")
     return parser.parse_args()
 
 
@@ -79,7 +82,7 @@ def load_images(data_dir):
 
 
 def predict(model, img):
-    """Run a single grayscale image through the ONNX model. Returns (class_id, confidence)."""
+    """Run a single grayscale image through the ONNX model. Returns (class_id, confidence, prob_drowsy)."""
     blob = cv2.dnn.blobFromImage(
         img,
         scalefactor=1.0 / 127.5,
@@ -93,7 +96,8 @@ def predict(model, img):
     probs = softmax(preds[0])
     class_id = int(np.argmax(probs))
     confidence = float(probs[class_id])
-    return class_id, confidence
+    prob_drowsy = float(probs[1]) if len(probs) > 1 else confidence
+    return class_id, confidence, prob_drowsy
 
 
 def print_classification_report(y_true, y_pred):
@@ -154,7 +158,7 @@ def print_classification_report(y_true, y_pred):
     print(f"  {'Macro Avg':>12s}  {macro_p:>9.4f}  {macro_r:>9.4f}  {macro_f1:>9.4f}  {total_samples:>8d}")
     print()
 
-    return accuracy, cm
+    return accuracy, cm, per_class, float(macro_f1)
 
 
 def plot_confusion_matrix(cm, save_dir):
@@ -169,8 +173,9 @@ def plot_confusion_matrix(cm, save_dir):
 
     fig, ax = plt.subplots(figsize=(6, 5))
 
-    # Normalize for color intensity
-    cm_norm = cm.astype(float) / cm.sum(axis=1, keepdims=True)
+    # Guard against zero-support classes to avoid NaN rows.
+    row_sums = cm.sum(axis=1, keepdims=True)
+    cm_norm = np.divide(cm.astype(float), row_sums, out=np.zeros_like(cm, dtype=float), where=row_sums != 0)
 
     im = ax.imshow(cm_norm, interpolation="nearest", cmap="Blues", vmin=0, vmax=1)
     plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -292,13 +297,15 @@ def main():
     print("\nRunning inference...")
     y_pred = []
     confidences = []
+    probs_drowsy = []
     misclassified = []
     start_time = time.perf_counter()
 
     for idx, (fpath, img) in enumerate(images):
-        pred, conf = predict(model, img)
+        pred, conf, prob_drowsy = predict(model, img)
         y_pred.append(pred)
         confidences.append(conf)
+        probs_drowsy.append(prob_drowsy)
 
         # Track misclassified
         if pred != y_true[idx]:
@@ -314,9 +321,19 @@ def main():
     print(f"  Speed: {len(images) / elapsed:.1f} images/sec ({elapsed / len(images) * 1000:.2f} ms/image)")
 
     # Classification report
-    accuracy, cm = print_classification_report(y_true, y_pred)
+    accuracy, cm, per_class, macro_f1 = print_classification_report(y_true, y_pred)
     print(f"Overall accuracy: {accuracy:.2%}")
     print(f"Misclassified: {len(misclassified)} / {len(images)} images")
+
+    roc_auc = None
+    if len(set(y_true)) == 2:
+        try:
+            from sklearn.metrics import roc_auc_score
+
+            roc_auc = round(float(roc_auc_score(y_true, probs_drowsy)), 4)
+            print(f"ROC-AUC (Drowsy): {roc_auc:.4f}")
+        except ImportError:
+            pass
 
     # Confidence statistics
     conf_arr = np.array(confidences)
@@ -325,6 +342,34 @@ def main():
     print(f"  Std   : {conf_arr.std():.4f}")
     print(f"  Min   : {conf_arr.min():.4f}")
     print(f"  Max   : {conf_arr.max():.4f}")
+
+    if args.save_json:
+        metrics_payload = {
+            "total_images": len(images),
+            "accuracy": round(float(accuracy), 4),
+            "macro_f1": round(macro_f1, 4),
+            "roc_auc": roc_auc,
+            "misclassified": len(misclassified),
+            "ms_per_image": round((elapsed / len(images)) * 1000.0, 3),
+            "images_per_sec": round(len(images) / elapsed, 1) if elapsed > 0 else 0.0,
+            "confusion_matrix": {"labels": DISPLAY_LABELS, "matrix": cm.tolist()},
+            "per_class": {
+                DISPLAY_LABELS[i]: {k: round(float(v), 4) if isinstance(v, (float, np.floating)) else v for k, v in per_class[i].items()}
+                for i in range(len(DISPLAY_LABELS))
+            },
+            "confidence": {
+                "mean": round(float(conf_arr.mean()), 4),
+                "std": round(float(conf_arr.std()), 4),
+                "min": round(float(conf_arr.min()), 4),
+                "max": round(float(conf_arr.max()), 4),
+            },
+        }
+        out_dir = os.path.dirname(os.path.abspath(args.save_json))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(args.save_json, "w", encoding="utf-8") as fh:
+            json.dump(metrics_payload, fh, indent=2)
+        print(f"  ✓ Metrics JSON saved → {args.save_json}")
 
     # Optional: save plots
     save_dir = os.path.dirname(args.data) if os.path.basename(args.data) in ("val", "test", "train") \

@@ -15,6 +15,8 @@ import os
 import sys
 import time
 import argparse
+import json
+import platform
 import statistics
 
 import cv2
@@ -32,6 +34,8 @@ def parse_args():
     parser.add_argument("--model", default=default_model, help="Path to the ONNX model.")
     parser.add_argument("--runs", type=int, default=200, help="Number of inference runs (default: 200).")
     parser.add_argument("--warmup", type=int, default=20, help="Warmup runs (default: 20).")
+    parser.add_argument("--save-json", type=str, default=None, metavar="PATH",
+                        help="Save structured benchmark results as JSON.")
     return parser.parse_args()
 
 
@@ -146,16 +150,27 @@ def benchmark_full_pipeline(model, n_runs, n_warmup):
 
 
 def print_stats(name, times_ms):
-    """Print timing statistics for a benchmark."""
-    mean = statistics.mean(times_ms)
-    std = statistics.stdev(times_ms) if len(times_ms) > 1 else 0.0
-    p50 = statistics.median(times_ms)
-    p95 = sorted(times_ms)[int(0.95 * len(times_ms))]
-    p99 = sorted(times_ms)[int(0.99 * len(times_ms))]
+    """Print and return timing statistics for a benchmark."""
+    if not times_ms:
+        return {}
+    sorted_t = sorted(times_ms)
+    mean = statistics.mean(sorted_t)
+    std = statistics.stdev(sorted_t) if len(sorted_t) > 1 else 0.0
+    p50 = statistics.median(sorted_t)
+    p95 = sorted_t[min(len(sorted_t) - 1, int(0.95 * len(sorted_t)))]
+    p99 = sorted_t[min(len(sorted_t) - 1, int(0.99 * len(sorted_t)))]
     fps = 1000.0 / mean if mean > 0 else float("inf")
 
     print(f"  {name:>20s}:  mean={mean:7.2f}ms  std={std:6.2f}ms  "
           f"p50={p50:7.2f}ms  p95={p95:7.2f}ms  p99={p99:7.2f}ms  → {fps:.0f} FPS")
+    return {
+        "mean_ms": round(mean, 3),
+        "std_ms": round(std, 3),
+        "p50_ms": round(p50, 3),
+        "p95_ms": round(p95, 3),
+        "p99_ms": round(p99, 3),
+        "fps": round(fps, 1) if mean > 0 else 0.0,
+    }
 
 
 def main():
@@ -175,15 +190,16 @@ def main():
     print("  BENCHMARK: ONNX Classification Only")
     print("=" * 80)
     cls_times = benchmark_classification_only(model, args.runs, args.warmup)
-    print_stats("Classification", cls_times)
+    cls_stats = print_stats("Classification", cls_times)
 
     # 2. Face detection only
     print("\n" + "=" * 80)
     print("  BENCHMARK: Haar Cascade Face Detection")
     print("=" * 80)
+    det_stats = {}
     try:
         det_times = benchmark_face_detection(args.runs, args.warmup)
-        print_stats("Face Detection", det_times)
+        det_stats = print_stats("Face Detection", det_times)
     except Exception as e:
         print(f"  Skipped (Haar cascade not available): {e}")
 
@@ -191,14 +207,16 @@ def main():
     print("\n" + "=" * 80)
     print("  BENCHMARK: Full Pipeline (detect + preprocess + classify)")
     print("=" * 80)
+    full_stats = {}
     try:
         td, tp, tc = benchmark_full_pipeline(model, args.runs, args.warmup)
-        print_stats("Detection", td)
-        print_stats("Preprocessing", tp)
-        print_stats("Classification", tc)
+        s_det = print_stats("Detection", td)
+        s_pre = print_stats("Preprocessing", tp)
+        s_cls = print_stats("Classification", tc)
 
         total = [d + p + c for d, p, c in zip(td, tp, tc)]
-        print_stats("TOTAL", total)
+        s_tot = print_stats("TOTAL", total)
+        full_stats = {"detection": s_det, "preprocessing": s_pre, "classification": s_cls, "total": s_tot}
 
         # Breakdown
         mean_total = statistics.mean(total)
@@ -209,16 +227,39 @@ def main():
     except Exception as e:
         print(f"  Skipped: {e}")
 
-    # Verdict
-    total_mean = statistics.mean(cls_times)
+    # Verdict (report both full-pipeline and classification-only honestly)
+    cls_mean = statistics.mean(cls_times)
     print("\n" + "=" * 80)
-    if total_mean < 33.3:  # 30 FPS
-        print(f"  ✅ REAL-TIME CAPABLE: {1000/total_mean:.0f} FPS (classification alone)")
-    elif total_mean < 100:
-        print(f"  ⚠ MARGINAL: {1000/total_mean:.0f} FPS — may need optimization for 30 FPS target")
+    if full_stats.get("total"):
+        tot_mean = full_stats["total"]["mean_ms"]
+        print(f"  Full pipeline: {1000/tot_mean:.1f} FPS ({tot_mean:.2f} ms/frame)")
+    if cls_mean < 33.3:  # 30 FPS
+        print(f"  ✅ Classification-only: {1000/cls_mean:.0f} FPS ({cls_mean:.2f} ms/frame)")
+    elif cls_mean < 100:
+        print(f"  ⚠ Classification-only marginal: {1000/cls_mean:.0f} FPS ({cls_mean:.2f} ms/frame)")
     else:
-        print(f"  ❌ TOO SLOW: {1000/total_mean:.0f} FPS — consider model pruning or hardware acceleration")
+        print(f"  ❌ Classification-only too slow: {1000/cls_mean:.0f} FPS ({cls_mean:.2f} ms/frame)")
     print("=" * 80)
+
+    if args.save_json:
+        payload = {
+            "model": args.model,
+            "model_size_mb": round(os.path.getsize(args.model) / (1024 * 1024), 3),
+            "platform": platform.platform(),
+            "processor": platform.processor() or platform.machine(),
+            "opencv_version": cv2.__version__,
+            "runs": args.runs,
+            "warmup": args.warmup,
+            "classification_only": cls_stats,
+            "face_detection_only": det_stats,
+            "full_pipeline": full_stats,
+        }
+        out_dir = os.path.dirname(os.path.abspath(args.save_json))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(args.save_json, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+        print(f"  ✓ Benchmark JSON saved → {args.save_json}")
 
 
 if __name__ == "__main__":
