@@ -1,0 +1,59 @@
+{
+  "model": "drowsiness_project/drowsiness_model.onnx",
+  "model_size_mb": 3.221,
+  "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "opencv_version": "4.14.0",
+  "runs": 500,
+  "warmup": 20,
+  "classification_only": {
+    "mean_ms": 1.962,
+    "std_ms": 0.271,
+    "p50_ms": 1.944,
+    "p95_ms": 2.231,
+    "p99_ms": 2.973,
+    "fps": 509.7
+  },
+  "face_detection_only": {
+    "mean_ms": 26.899,
+    "std_ms": 6.355,
+    "p50_ms": 24.032,
+    "p95_ms": 41.367,
+    "p99_ms": 44.834,
+    "fps": 37.2
+  },
+  "full_pipeline": {
+    "detection": {
+      "mean_ms": 27.711,
+      "std_ms": 6.869,
+      "p50_ms": 24.66,
+      "p95_ms": 43.973,
+      "p99_ms": 46.315,
+      "fps": 36.1
+    },
+    "preprocessing": {
+      "mean_ms": 0.033,
+      "std_ms": 0.013,
+      "p50_ms": 0.027,
+      "p95_ms": 0.067,
+      "p99_ms": 0.085,
+      "fps": 30054.3
+    },
+    "classification": {
+      "mean_ms": 1.897,
+      "std_ms": 0.404,
+      "p50_ms": 1.778,
+      "p95_ms": 2.783,
+      "p99_ms": 3.004,
+      "fps": 527.0
+    },
+    "total": {
+      "mean_ms": 29.641,
+      "std_ms": 7.202,
+      "p50_ms": 26.453,
+      "p95_ms": 46.779,
+      "p99_ms": 49.338,
+      "fps": 33.7
+    }
+  }
+}

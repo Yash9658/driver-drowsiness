@@ -20,12 +20,14 @@ dummy_raw/
 *.onnx
 *.pth
 
-# Plots / logs / images
+# Plots / logs / images (keep verified evaluation artifacts in results/)
 *.png
 *.jpg
 *.jpeg
 *.csv
 *.log
+!results/*.png
+!results/*.json
 
 # OS files
 .DS_Store

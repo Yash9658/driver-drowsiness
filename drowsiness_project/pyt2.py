@@ -137,7 +137,8 @@ def build_dataloaders(data_dir, img_size, channels, batch_size):
             image_datasets[split],
             batch_size=batch_size,
             shuffle=(split == "train"),
-            num_workers=0,
+            num_workers=2 if torch.cuda.is_available() else 0,
+            pin_memory=torch.cuda.is_available(),
         )
         for split in ["train", "val"]
     }
@@ -299,15 +300,16 @@ def export_onnx(model, best_weights, device, channels, img_size, save_dir):
     onnx_path = os.path.join(save_dir, "drowsiness_model.onnx")
     dummy = torch.randn(1, channels, img_size, img_size).to(device)
 
-    torch.onnx.export(
-        model,
-        dummy,
-        onnx_path,
+    export_kwargs = dict(
         input_names=["input"],
         output_names=["output"],
         opset_version=11,
         dynamic_axes={"input": {0: "batch_size"}, "output": {0: "batch_size"}},
     )
+    try:
+        torch.onnx.export(model, dummy, onnx_path, dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(model, dummy, onnx_path, **export_kwargs)
     print(f"  ✓ ONNX model exported → {onnx_path}")
     return onnx_path
 
