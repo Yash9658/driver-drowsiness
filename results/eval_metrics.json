@@ -1,0 +1,45 @@
+{
+  "total_images": 8358,
+  "accuracy": 0.9963,
+  "macro_f1": 0.9963,
+  "roc_auc": 1.0,
+  "misclassified": 31,
+  "ms_per_image": 1.992,
+  "images_per_sec": 501.9,
+  "confusion_matrix": {
+    "labels": [
+      "Alert",
+      "Drowsy"
+    ],
+    "matrix": [
+      [
+        3888,
+        1
+      ],
+      [
+        30,
+        4439
+      ]
+    ]
+  },
+  "per_class": {
+    "Alert": {
+      "precision": 0.9923,
+      "recall": 0.9997,
+      "f1": 0.996,
+      "support": 3889
+    },
+    "Drowsy": {
+      "precision": 0.9998,
+      "recall": 0.9933,
+      "f1": 0.9965,
+      "support": 4469
+    }
+  },
+  "confidence": {
+    "mean": 0.9976,
+    "std": 0.0264,
+    "min": 0.5003,
+    "max": 1.0
+  }
+}

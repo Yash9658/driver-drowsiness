@@ -247,8 +247,8 @@ def visualize_grid(model_path, data_dir, output_path, grid_size):
         print("ERROR: No images found.")
         sys.exit(1)
 
-    cell_size = 100
-    header_h = 22
+    cell_size = 140
+    header_h = 24
     grid_img = np.ones((rows * (cell_size + header_h), cols * cell_size, 3), dtype=np.uint8) * 40
 
     for i, (fpath, true_class) in enumerate(samples[:n_total]):

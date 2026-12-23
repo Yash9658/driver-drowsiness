@@ -17,7 +17,7 @@ Driver Drowsiness Dataset (DDD)   ← download_dataset.py
         ▼
 processed_dataset/{train,val}/{0_alert,1_drowsy}
         │
-        │  pyt2.py                    → DrowsinessNet (3-block CNN), 15 epochs, Adam
+        │  pyt2.py                    → DrowsinessNet (3-block CNN), Adam (default 15 epochs; eval run: 8)
         ▼                               → training_curves.png + training_log.csv
 drowsiness_model.pth  ──export──►  drowsiness_model.onnx
         │
@@ -43,7 +43,11 @@ drowsiness_model.pth  ──export──►  drowsiness_model.onnx
 | `drowsiness_project/evaluate.py` | Offline eval: confusion matrix, precision/recall/F1, misclassified samples |
 | `drowsiness_project/grad_cam.py` | Grad-CAM visualization — what the model looks at |
 | `drowsiness_project/benchmark.py` | Latency & throughput profiling (detection, preprocessing, classification) |
-| `drowsiness_project/drowsiness_model.onnx` | Generated ONNX model (opset 11, ~3.4 MB) produced by `pyt2.py` (gitignored) |
+| `drowsiness_project/drowsiness_model.onnx` | Generated ONNX model (opset 11, 3.22 MB) produced by `pyt2.py` (gitignored) |
+| `results/` | Verified Colab evaluation JSONs and plots (`confusion_matrix.png`, `training_curves.png`, `grad_cam_grid.png`, `misclassified.png`) |
+| `notebooks/train_and_eval_colab.ipynb` | Free Colab T4 runner for training, ONNX export, evaluation, and profiling |
+| `tests/test_drowsiness.py` | Pytest checks (`DrowsinessNet` shapes, `FPSTracker`, alarm WAV) |
+| `.github/workflows/ci.yml` | Python 3.12 syntax check and Pytest CI |
 | `requirements.txt` | Python dependencies |
 | `LICENSE` | MIT License |
 
@@ -201,10 +205,49 @@ The `ocv.py` window displays:
 ## Raspberry Pi notes
 
 - ONNX + OpenCV-DNN = no PyTorch on the Pi.
-- Grayscale 80×80 + ~3.4 MB model → CPU-only real-time feasible.
+- Grayscale 80×80 + 3.22 MB model → CPU-only real-time feasible (measured `33.7 FPS` full pipeline on Colab `x86_64` CPU; profile on your target Pi with `benchmark.py`).
 - Drop `haarcascade_frontalface_default.xml` next to `ocv.py` if `cv2.data.haarcascades` is unavailable.
 - Use `--camera` flag for non-default camera indices or GStreamer pipelines.
 - Run `python benchmark.py` to verify real-time feasibility on your hardware.
+
+---
+
+## Verified Evaluation & CPU Benchmark Results
+
+Measured on the **Driver Drowsiness Dataset (DDD)** (`41,793` images: `19,445` Alert / `22,348` Drowsy → `33,435` train / `8,358` val, 80/20 per-class split, seed `42`, `8` epochs, batch `128`, exported via legacy `opset 11`, **`3.22 MB`** self-contained ONNX, **OpenCV `4.14.0` DNN** on Linux `x86_64` CPU):
+
+### Classification Metrics (`8,358` validation images)
+
+| Class | Precision | Recall | F1-Score | Support |
+| :--- | :---: | :---: | :---: | :---: |
+| Alert | `0.9923` | `0.9997` | `0.9960` | `3,889` |
+| Drowsy | `0.9998` | `0.9933` | `0.9965` | `4,469` |
+| **Overall / Macro Avg** | **`0.9961`** | **`0.9965`** | **`0.9963`** | **`8,358`** |
+
+- **Accuracy:** **`99.63%`** (`8,327 / 8,358`; `31` misclassified: `1` Alert→Drowsy FP, `30` Drowsy→Alert FN)
+- **ROC-AUC (Drowsy):** **`1.0000`** *(4-decimal rounded; note DDD contains consecutive video frames, so random image-level splits can overestimate unseen-driver generalization)*
+- **Mean confidence:** `0.9976` (std `0.0264`, min `0.5003`, max `1.0000`)
+- **Error analysis (`results/misclassified.png`):** Inspecting the 20 lowest-confidence errors shows mostly borderline open-eye transition frames labeled `Drowsy`, plus hand-over-eye occlusion and glasses glare.
+
+| Training Curves | Confusion Matrix (`8,358` val) |
+| :---: | :---: |
+| ![Training Curves](results/training_curves.png) | ![Confusion Matrix](results/confusion_matrix.png) |
+
+| Grad-CAM Heatmaps | Lowest-Confidence Misclassifications |
+| :---: | :---: |
+| ![Grad-CAM Grid](results/grad_cam_grid.png) | ![Misclassified Samples](results/misclassified.png) |
+
+### CPU Latency & Throughput (`500` runs, `20` warmup, `640×480` synthetic frame)
+
+| Stage | Mean (ms) | `p50` (ms) | `p95` (ms) | `p99` (ms) | FPS | Share |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Haar Face Detection | `27.71` | `24.66` | `43.97` | `46.32` | `36.1` | **93%** |
+| Preprocessing | `0.03` | `0.03` | `0.07` | `0.08` | `30,054` | 0% |
+| ONNX Classification (`DrowsinessNet`) | `1.90` | `1.78` | `2.78` | `3.00` | `527.0` | **6%** |
+| **Full Pipeline Total** | **`29.64`** | **`26.45`** | **`46.78`** | **`49.34`** | **`33.7`** | 100% |
+
+- **Classification-only microbenchmark (`80×80` input):** `1.96 ms` mean (`p50: 1.94 ms`, `p95: 2.23 ms`, `p99: 2.97 ms`) → **`509.7 FPS`**.
+- **Key optimization insight:** `DrowsinessNet` takes only ~`1.9 ms`; **`93%`** of full-pipeline CPU time is **Haar cascade face detection** — replacing Haar with YuNet / MediaPipe or running detection every N frames is the highest-leverage speedup.
 
 ---
 
